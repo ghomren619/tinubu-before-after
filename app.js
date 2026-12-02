@@ -1,7 +1,8 @@
 const state = {
-  selectedId: "", // Empty by default so nothing is pre-selected
+  selectedId: "",
   selectedCategory: "All",
-  searchQuery: ""
+  searchQuery: "",
+  sortBy: "default"
 };
 
 // Elements
@@ -36,11 +37,19 @@ function calculateChange(beforePrice, afterPrice) {
   return { pct, diff, direction };
 }
 
-function formatChangeBadge(change) {
+function formatChangeBadge(change, category) {
+  const arrow = change.pct > 0 ? "▲" : change.pct < 0 ? "▼" : "•";
   const sign = change.pct > 0 ? "+" : "";
-  const formattedPct = `${sign}${change.pct.toFixed(1)}%`;
-  const arrow = change.direction === "increase" ? "▲" : change.direction === "decrease" ? "▼" : "•";
-  return `<span class="change-badge ${change.direction}">${arrow} ${formattedPct}</span>`;
+  const isIncome = category === "Salaries & Wages";
+
+  let statusClass = "neutral";
+  if (change.pct > 0) {
+    statusClass = isIncome ? "decrease" : "increase"; // Green for wage rise, Red for price rise
+  } else if (change.pct < 0) {
+    statusClass = isIncome ? "increase" : "decrease"; // Red for wage drop, Green for price drop
+  }
+
+  return `<span class="change-badge ${statusClass}">${arrow} ${sign}${change.pct.toFixed(1)}%</span>`;
 }
 
 function getFilteredCommodities() {
@@ -142,63 +151,52 @@ function renderFeatured() {
 }
 
 function renderGrid() {
-  const filtered = getFilteredCommodities();
-  resultsCountEl.textContent = `${filtered.length} ${filtered.length === 1 ? "item" : "items"}`;
+  // 1. Your existing filter logic
+  const filtered = COMMODITIES.filter((item) => {
+    const matchesCategory =
+      state.selectedCategory === "All" || item.category === state.selectedCategory;
+    const matchesSearch =
+      item.name.toLowerCase().includes(state.searchQuery) ||
+      item.unit.toLowerCase().includes(state.searchQuery) ||
+      item.category.toLowerCase().includes(state.searchQuery);
+    return matchesCategory && matchesSearch;
+  });
 
   if (filtered.length === 0) {
-    gridEl.innerHTML = `<p class="muted-text">No commodities match your current filter or search.</p>`;
+    gridEl.innerHTML = `<p class="empty-msg">No commodities match your search.</p>`;
     return;
   }
 
-  gridEl.innerHTML = "";
-  filtered.forEach((item) => {
-    const change = calculateChange(item.beforePrice, item.afterPrice);
-    const isSelected = item.id === state.selectedId;
+  // 2. Sort the filtered items before rendering
+  const sorted = [...filtered].sort((a, b) => {
+    const pctA = calculateChange(a.beforePrice, a.afterPrice).pct;
+    const pctB = calculateChange(b.beforePrice, b.afterPrice).pct;
 
-    const card = document.createElement("article");
-    card.className = `commodity-card ${isSelected ? "selected" : ""}`;
-    card.tabIndex = 0;
-    card.setAttribute("role", "button");
-    card.setAttribute("aria-label", `Inspect ${item.name}`);
-
-    card.innerHTML = `
-      <div class="card-top">
-        <div>
-          <h3>${item.name}</h3>
-          <span class="muted-text">${item.unit}</span>
-        </div>
-        ${formatChangeBadge(change)}
-      </div>
-
-      <div class="card-prices">
-        <div class="card-price-col">
-          <span>Before</span>
-          <strong>${formatNaira(item.beforePrice)}</strong>
-        </div>
-        <div class="card-price-col" style="text-align: right;">
-          <span>After</span>
-          <strong>${formatNaira(item.afterPrice)}</strong>
-        </div>
-      </div>
-    `;
-
-    const selectItem = () => {
-      state.selectedId = item.id;
-      selectEl.value = item.id;
-      renderAll();
-      featuredEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    };
-
-    card.addEventListener("click", selectItem);
-    card.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        selectItem();
-      }
-    });
-
-    gridEl.appendChild(card);
+    if (state.sortBy === "pct-desc") return pctB - pctA;
+    if (state.sortBy === "pct-asc") return pctA - pctB;
+    if (state.sortBy === "name-asc") return a.name.localeCompare(b.name);
+    return 0;
   });
+
+  // 3. Change filtered.map(...) to sorted.map(...) right here
+  gridEl.innerHTML = sorted
+    .map((item) => {
+      const change = calculateChange(item.beforePrice, item.afterPrice);
+      return `
+        <article class="commodity-card" data-id="${item.id}">
+          <div class="card-top">
+            <h3>${item.name}</h3>
+            ${formatChangeBadge(change, item.category)}
+          </div>
+          <span class="unit-tag">${item.unit}</span>
+          <div class="card-prices">
+            <span>Before: <strong>${formatNaira(item.beforePrice)}</strong></span>
+            <span>After: <strong>${formatNaira(item.afterPrice)}</strong></span>
+          </div>
+        </article>
+      `;
+    })
+    .join("");
 }
 
 function renderAll() {
@@ -224,6 +222,12 @@ async function fetchLiveUsdRate() {
     // Keep fallback value silently if offline or blocked
   }
 }
+
+const sortSelectEl = document.getElementById("sort-select");
+sortSelectEl.addEventListener("change", (e) => {
+  state.sortBy = e.target.value;
+  renderGrid();
+});
 
 // Event Listeners
 selectEl.addEventListener("change", (e) => {
